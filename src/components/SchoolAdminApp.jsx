@@ -25,11 +25,29 @@ export default function SchoolAdminApp({ slug }) {
   const [importPreview, setImportPreview] = useState(null);
   const [pendingImportFile, setPendingImportFile] = useState(null);
   const [lastImport, setLastImport] = useState(null);
+  const [history, setHistory] = useState(null);
+  const [historyKind, setHistoryKind] = useState("");
   const monthOptions = getMonthOptions(schoolYear);
 
   useEffect(() => {
     loadConfig();
   }, [basePath]);
+
+  // 변경 이력: 시트 읽기 한도를 아끼려고 버튼을 눌렀을 때만 불러온다.
+  async function loadHistory({ append = false, kind = historyKind } = {}) {
+    const offset = append && history ? history.entries.length : 0;
+    const params = new URLSearchParams({ limit: "30", offset: String(offset), kind });
+    await request(`${basePath}/history?${params}`, {
+      quiet: true,
+      setData: (data) =>
+        setHistory((current) => ({ ...data, entries: append && current ? [...current.entries, ...data.entries] : data.entries })),
+    });
+  }
+
+  function changeHistoryKind(kind) {
+    setHistoryKind(kind);
+    loadHistory({ kind });
+  }
 
   async function loadConfig() {
     await request(`${basePath}/config`, { setData: setConfig, quiet: true });
@@ -496,8 +514,104 @@ export default function SchoolAdminApp({ slug }) {
           </form>
         </section>
       </section>
+
+      <EditHistoryPanel
+        history={history}
+        kind={historyKind}
+        busy={busy}
+        onLoad={() => loadHistory()}
+        onMore={() => loadHistory({ append: true })}
+        onKindChange={changeHistoryKind}
+      />
     </main>
   );
+}
+
+function EditHistoryPanel({ history, kind, busy, onLoad, onMore, onKindChange }) {
+  return (
+    <section className="setup-panel history-panel">
+      <header className="history-header">
+        <div>
+          <h2>변경 이력</h2>
+          <p className="field-help">언제 어떤 일정이 추가·수정·삭제되었는지 최근 순서로 보여 줍니다. 시간은 한국 시간입니다.</p>
+        </div>
+        <div className="history-controls">
+          <select value={kind} onChange={(event) => onKindChange(event.target.value)} disabled={busy || !history} aria-label="이력 종류">
+            <option value="">전체</option>
+            <option value="event">일정 추가·수정·삭제</option>
+            <option value="bulk">휴일·가져오기·복원</option>
+          </select>
+          <button type="button" className="secondary-button" onClick={onLoad} disabled={busy}>
+            {history ? "새로고침" : "이력 보기"}
+          </button>
+        </div>
+      </header>
+
+      {history ? (
+        history.entries.length ? (
+          <>
+            <ol className="history-list">
+              {history.entries.map((entry) => (
+                <li key={entry.id} className={`history-item history-${entry.action}`}>
+                  <div className="history-meta">
+                    <time dateTime={entry.timestamp}>{formatKoreanTime(entry.timestamp)}</time>
+                    <span className="history-badge">{entry.label}</span>
+                  </div>
+                  <div className="history-body">
+                    {entry.target ? <strong>{entry.target}</strong> : null}
+                    {entry.changes.length ? (
+                      <ul className="history-changes">
+                        {entry.changes.map((change) => (
+                          <li key={change.field}>
+                            <span className="history-field">{change.label}</span>
+                            {entry.action === "update" ? (
+                              <>
+                                <del>{change.before || "(비어 있음)"}</del>
+                                <span aria-hidden="true">→</span>
+                                <ins>{change.after || "(비어 있음)"}</ins>
+                              </>
+                            ) : (
+                              <span>{change.after}</span>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
+                  </div>
+                </li>
+              ))}
+            </ol>
+            <div className="history-footer">
+              <span className="field-help">
+                {history.entries.length} / {history.total}건
+              </span>
+              {history.hasMore ? (
+                <button type="button" className="ghost-button" onClick={onMore} disabled={busy}>
+                  더 보기
+                </button>
+              ) : null}
+            </div>
+          </>
+        ) : (
+          <p className="field-help">기록된 변경 이력이 없습니다.</p>
+        )
+      ) : null}
+    </section>
+  );
+}
+
+function formatKoreanTime(timestamp) {
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return String(timestamp ?? "");
+  return date.toLocaleString("ko-KR", {
+    timeZone: "Asia/Seoul",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
 }
 
 function currentSchoolYear() {

@@ -1016,6 +1016,139 @@ input[type="file"] {
   color: var(--muted);
 }
 
+/* 학교 관리 > 변경 이력 */
+.history-panel {
+  margin: 0 clamp(16px, 4vw, 44px) 48px;
+}
+
+.history-header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+  align-items: flex-end;
+  justify-content: space-between;
+}
+
+.history-header h2 {
+  margin: 0 0 4px;
+  font-size: 1.15rem;
+}
+
+.history-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.history-controls select {
+  min-height: 40px;
+}
+
+.history-list {
+  list-style: none;
+  margin: 16px 0 0;
+  padding: 0;
+  border-top: 1px solid var(--line);
+}
+
+.history-item {
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1fr);
+  gap: 6px 16px;
+  padding: 12px 4px;
+  border-bottom: 1px solid var(--line);
+}
+
+.history-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  align-content: flex-start;
+  align-self: start;
+  color: var(--muted);
+  font-size: 0.88rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.history-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #e8f1f5;
+  color: var(--accent-strong);
+  font-weight: 700;
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+.history-create .history-badge {
+  background: #e7f6ec;
+  color: #166534;
+}
+
+.history-delete .history-badge,
+.history-clear-month .history-badge,
+.history-clear-year .history-badge {
+  background: #fde8e7;
+  color: var(--danger);
+}
+
+.history-body {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.history-changes {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 3px;
+  font-size: 0.9rem;
+}
+
+.history-changes li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: baseline;
+}
+
+.history-field {
+  min-width: 52px;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.history-changes del {
+  color: #8a94a6;
+}
+
+.history-changes ins {
+  text-decoration: none;
+  background: #fff3cf;
+  padding: 0 3px;
+  border-radius: 3px;
+}
+
+.history-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+@media (max-width: 760px) {
+  .history-panel {
+    margin: 0 14px 32px;
+  }
+
+  .history-item {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (max-width: 760px) {
   .loading,
   .setup-page {

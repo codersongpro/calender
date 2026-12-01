@@ -27,6 +27,7 @@ import {
   quoteSheet,
   updateValues,
 } from "./sheets.js";
+import { buildEditHistory } from "./editHistory.js";
 
 const DATA_CACHE_TTL_MS = 30_000;
 const dataCache = new Map();
@@ -499,6 +500,13 @@ function getClearBounds(input) {
   const option = getMonthOptions(schoolYear).find((item) => item.month === month);
   if (!option) throw new Error("월을 선택해 주세요.");
   return getMonthBounds(option.year, option.month);
+}
+
+// Reads the EditLog sheet straight from Sheets (no cache) for the admin history view.
+export async function listEditHistory(config, options = {}, deps = {}) {
+  const readValues = deps.getValues ?? getValues;
+  const rows = await readValues(config.spreadsheetId, "'EditLog'!A:E");
+  return buildEditHistory(rows, options);
 }
 
 async function logEdit(config, action, eventId, before, after) {
