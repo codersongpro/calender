@@ -560,6 +560,22 @@ input[type="file"] {
   font-weight: 800;
 }
 
+/* 요일 칸도 클릭하면 그 날짜에 일정을 추가한다. 글자는 기존 요일 표기와 같게 유지. */
+.weekday-cell {
+  text-align: center;
+}
+
+.date-button.weekday-button {
+  font-weight: inherit;
+  min-height: 32px;
+  cursor: pointer;
+}
+
+.date-button:hover,
+.date-button:focus-visible {
+  text-decoration: underline;
+}
+
 .event-title {
   display: block;
   width: 100%;
@@ -1530,6 +1546,14 @@ input[type="file"] {
   .date-cell::before {
     content: attr(rowspan);
     display: none;
+  }
+
+  .weekday-cell .date-button {
+    display: block !important;
+    white-space: nowrap;
+    line-height: 1.05;
+    min-height: 0;
+    text-decoration: none;
   }
 
   .date-cell .date-button,

@@ -376,3 +376,36 @@ test("refreshing holidays keeps other school years' auto holidays and admin holi
   // 2027학년도 자동 공휴일은 새 값으로 교체된다(중복 없음).
   assert.deepEqual(dates.filter((d) => d.startsWith("2027-03-01")), ["2027-03-01 삼일절"]);
 });
+
+test("event input validation rejects bad dates, oversized text and non-text values", async () => {
+  const { validateEventInput } = await import("../src/lib/sheetsDb.js");
+
+  assert.deepEqual(validateEventInput({ date: "2026-07-01", title: " 월례회 ", place: " 강당 ", includeWeekend: true }), {
+    date: "2026-07-01",
+    title: " 월례회 ",
+    place: "강당",
+    includeWeekend: true,
+  });
+
+  for (const date of ["", "2026-7-1", "2026-02-30", "2026-13-01", "<script>", "1999-12-31"]) {
+    assert.throws(() => validateEventInput({ date }), /날짜/, date);
+  }
+  assert.throws(() => validateEventInput({ date: "2026-07-01", endDate: "2026-07-32" }), /종료 날짜/);
+  assert.throws(() => validateEventInput({ date: "2026-07-01", title: "가".repeat(201) }), /200자/);
+  assert.throws(() => validateEventInput({ date: "2026-07-01", memo: "x".repeat(2001) }), /2000자/);
+  assert.throws(() => validateEventInput({ date: "2026-07-01", title: { $gt: "" } }), /형식/);
+  assert.throws(() => validateEventInput(["2026-07-01"]), /올바르지/);
+
+  // Partial updates may leave the date out, but a provided date is still checked.
+  assert.deepEqual(validateEventInput({ reviewNeeded: "" }, { partial: true }), { reviewNeeded: "" });
+  assert.throws(() => validateEventInput({ date: "nope" }, { partial: true }), /날짜/);
+
+  const error = (() => {
+    try {
+      validateEventInput({ date: "bad" });
+    } catch (caught) {
+      return caught;
+    }
+  })();
+  assert.equal(error.status, 400);
+});

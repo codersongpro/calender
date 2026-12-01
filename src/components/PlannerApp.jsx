@@ -69,6 +69,7 @@ const SCREEN_RATIO_FROZEN_SELECTOR = [
   ".holiday-line span",
   ".category-pill",
   ".date-cell .date-button",
+  ".weekday-cell .date-button",
   ".title-cell .event-title",
 ].join(", ");
 
@@ -84,6 +85,7 @@ const SCREEN_RATIO_NOWRAP_SELECTOR = [
   ".category-pill",
   ".holiday-line span",
   ".date-cell .date-button",
+  ".weekday-cell .date-button",
 ].join(", ");
 
 // [element, its inline style attribute before we touched it] so afterprint can
@@ -888,7 +890,7 @@ export default function PlannerApp({ slug }) {
 
       <StatusBar status={status} error={error} />
 
-      {config.canEdit ? <p className="date-click-hint">날짜를 클릭하면 그 날짜에 새 일정을 추가할 수 있습니다.</p> : null}
+      {config.canEdit ? <p className="date-click-hint">날짜나 요일을 클릭하면 그 날짜에 새 일정을 추가할 수 있습니다.</p> : null}
 
       {monthData ? (
         <>
@@ -1066,7 +1068,21 @@ function PlannerTable({ days, categories, onEdit, onCreate, onDismissReview, onS
                       {day.day}
                     </button>
                   </td>
-                  <td rowSpan={events.length}>{day.weekday}</td>
+                  <td rowSpan={events.length} className="weekday-cell">
+                    {canEdit ? (
+                      <button
+                        type="button"
+                        onClick={() => onCreate(day.date)}
+                        className="date-button weekday-button"
+                        title="클릭하여 일정 추가"
+                        aria-label={`${day.day}일 ${day.weekday}요일에 일정 추가`}
+                      >
+                        {day.weekday}
+                      </button>
+                    ) : (
+                      day.weekday
+                    )}
+                  </td>
                 </>
               ) : null}
               <td>{event ? <CategoryPill value={event.category} categories={categories} /> : ""}</td>

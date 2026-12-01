@@ -1,4 +1,4 @@
-import { createHash, pbkdf2, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, pbkdf2, randomBytes, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 
 const pbkdf2Async = promisify(pbkdf2);
@@ -32,18 +32,37 @@ export function createSessionToken(payload, secret, { now = Date.now() } = {}) {
 }
 
 export function verifySessionToken(token, secret, expectedScope, { now = Date.now() } = {}) {
-  const [payload, signature] = String(token ?? "").split(".");
+  if (!secret) return null;
+  const parts = String(token ?? "").split(".");
+  if (parts.length !== 2) return null;
+  const [payload, signature] = parts;
   if (!payload || !signature) return null;
-  if (signTokenPayload(payload, secret) !== signature) return null;
+  if (!signaturesMatch(signTokenPayload(payload, secret), signature)) return null;
 
-  const data = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+  // A tampered or truncated cookie must read as "not signed in", not crash the request.
+  let data;
+  try {
+    data = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+  } catch {
+    return null;
+  }
+  if (!data || typeof data !== "object") return null;
   if (expectedScope && data.scope !== expectedScope) return null;
   if (data.expiresAt && now > Number(data.expiresAt)) return null;
   return data;
 }
 
+// HMAC-SHA256 is the standard keyed signature. Tokens signed by the older
+// sha256(payload.secret) scheme simply stop verifying, so users sign in again once.
 function signTokenPayload(payload, secret) {
-  return createHash("sha256").update(`${payload}.${secret}`).digest("base64url");
+  return createHmac("sha256", String(secret)).update(payload).digest("base64url");
+}
+
+// Constant-time comparison so response timing does not leak how much of a guessed signature was right.
+function signaturesMatch(expected, actual) {
+  const a = Buffer.from(String(expected));
+  const b = Buffer.from(String(actual));
+  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 function assertPassword(password) {

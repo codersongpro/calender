@@ -96,3 +96,15 @@ test("school config answers from a single tenant lookup", async () => {
   assert.equal((getBody.match(/getTenantBySlug\(/g) ?? []).length, 1);
   assert.match(getBody, /readTenantSessionPayload\(request, tenant, "view"\)/);
 });
+
+test("clicking the weekday cell also opens a new event for that date", async () => {
+  const source = await readFile(new URL("../src/components/PlannerApp.jsx", import.meta.url), "utf8");
+  const css = await readFile(new URL("../src/app/globals.css", import.meta.url), "utf8");
+
+  assert.match(source, /className="weekday-cell"/);
+  assert.match(source, /className="date-button weekday-button"[\s\S]{0,200}\{day\.weekday\}/);
+  assert.match(source, /onClick=\{\(\) => onCreate\(day\.date\)\}\s*className="date-button weekday-button"/);
+  // The print stylesheet hides every .date-button except the ones it re-shows,
+  // so the weekday button must be re-shown or the 요일 column prints blank.
+  assert.match(css, /\.weekday-cell \.date-button\s*{[^}]*display:\s*block !important;/s);
+});

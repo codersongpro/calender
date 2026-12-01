@@ -96,7 +96,61 @@ export async function getMonthData(config, { year, month }, options = {}) {
   };
 }
 
-export async function createEvent(config, input) {
+// Editing is public, so every event field is checked before it reaches the
+// sheet: dates must be real YYYY-MM-DD days and text has a sane maximum length.
+const EVENT_TEXT_LIMITS = {
+  category: 50,
+  time: 50,
+  title: 200,
+  place: 100,
+  owner: 100,
+  memo: 2000,
+  sortOrder: 30,
+  reviewNeeded: 10,
+};
+const EVENT_FIELD_LABELS = { category: "구분", time: "시간", title: "일정 제목", place: "장소", owner: "담당자", memo: "메모" };
+
+export function validateEventInput(input, { partial = false } = {}) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) throw badRequest("일정 정보가 올바르지 않습니다.");
+  const clean = {};
+  for (const key of ["date", "endDate", ...Object.keys(EVENT_TEXT_LIMITS)]) {
+    if (input[key] === undefined || input[key] === null) continue;
+    const value = input[key];
+    if (!["string", "number"].includes(typeof value)) throw badRequest(`${EVENT_FIELD_LABELS[key] ?? key} 값의 형식이 올바르지 않습니다.`);
+    const text = String(value).trim();
+    const limit = EVENT_TEXT_LIMITS[key];
+    if (limit && text.length > limit) throw badRequest(`${EVENT_FIELD_LABELS[key] ?? key}은(는) ${limit}자 이하로 입력해 주세요.`);
+    clean[key] = key === "title" || key === "memo" ? String(value) : text;
+  }
+  if (!partial || clean.date !== undefined) {
+    if (!isValidDateKey(clean.date)) throw badRequest("날짜는 YYYY-MM-DD 형식의 실제 날짜여야 합니다.");
+  }
+  if (clean.endDate && !isValidDateKey(clean.endDate)) throw badRequest("종료 날짜는 YYYY-MM-DD 형식의 실제 날짜여야 합니다.");
+  if (clean.title !== undefined && clean.title.length > EVENT_TEXT_LIMITS.title) throw badRequest("일정 제목은 200자 이하로 입력해 주세요.");
+  if (input.includeWeekend !== undefined) clean.includeWeekend = input.includeWeekend === true;
+  return clean;
+}
+
+function isValidDateKey(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value ?? ""))) return false;
+  const [year, month, day] = value.split("-").map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return year >= 2000 && year <= 2100 && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
+function assertDateOrder(date, endDate) {
+  if (endDate && endDate < date) throw badRequest("종료 날짜는 시작 날짜보다 빠를 수 없습니다.");
+}
+
+function badRequest(message) {
+  const error = new Error(message);
+  error.status = 400;
+  return error;
+}
+
+export async function createEvent(config, rawInput) {
+  const input = validateEventInput(rawInput);
+  assertDateOrder(input.date, input.endDate);
   const now = new Date().toISOString();
   const event = {
     id: makeId("evt"),
@@ -122,9 +176,11 @@ export async function createEvent(config, input) {
   return event;
 }
 
-export async function updateEvent(config, id, input) {
+export async function updateEvent(config, id, rawInput) {
+  const input = validateEventInput(rawInput, { partial: true });
   const rows = await getValues(config.spreadsheetId, EVENTS_RANGE_ALL);
   const { object, rowNumber } = findRowById(rows, EVENT_HEADERS, id, LEGACY_EVENT_HEADERS, isLegacyEventRow);
+  assertDateOrder(normalizeSheetDate(input.date ?? object.date), normalizeSheetDate(input.endDate ?? object.endDate));
   const updated = {
     ...object,
     ...Object.fromEntries(["date", "endDate", "category", "time", "title", "place", "owner", "sortOrder", "reviewNeeded", "memo"].map((key) => [key, input[key] ?? object[key] ?? ""])),
