@@ -28,7 +28,7 @@ export async function refreshSchoolYearHolidays(config, schoolYear) {
     }))
     .filter((holiday) => holiday.isHoliday === "TRUE");
 
-  return replaceAutoHolidays(config, holidays);
+  return replaceAutoHolidays(config, holidays, Number(schoolYear));
 }
 
 export function getPublicDataServiceKey(config = {}) {

@@ -191,19 +191,31 @@ export async function saveHoliday(config, input) {
   return holiday;
 }
 
-export async function replaceAutoHolidays(config, holidays) {
-  const existingRows = await getValues(config.spreadsheetId, HOLIDAYS_RANGE_ALL);
-  const existing = holidaysFromRows(existingRows);
-  const adminRows = existing.filter((holiday) => holiday.source === "admin");
+// Replaces only the auto holidays of the refreshed school year (Mar 1 ~ end of Feb).
+// Admin-entered holidays and auto holidays of other school years are kept,
+// so refreshing 2027 does not erase the red days of past years.
+export async function replaceAutoHolidays(config, holidays, schoolYear, deps = {}) {
+  const readValues = deps.getValues ?? getValues;
+  const clear = deps.clearValues ?? clearValues;
+  const write = deps.updateValues ?? updateValues;
+  const writeLog = deps.logEdit ?? logEdit;
+  const clearCache = deps.clearInstitutionDataCache ?? clearInstitutionDataCache;
+
+  const { start, end } = getSchoolYearRange(schoolYear);
+  const existing = holidaysFromRows(await readValues(config.spreadsheetId, HOLIDAYS_RANGE_ALL));
+  const keptRows = existing.filter((holiday) => {
+    if (holiday.source !== "auto") return true;
+    return !(holiday.date >= start && holiday.date <= end);
+  });
   const nextRows = [
     HOLIDAY_HEADERS,
-    ...adminRows.map((holiday) => objectToRow(holiday, HOLIDAY_HEADERS)),
+    ...keptRows.map((holiday) => objectToRow(holiday, HOLIDAY_HEADERS)),
     ...holidays.map((holiday) => objectToRow(holiday, HOLIDAY_HEADERS)),
   ];
-  await clearValues(config.spreadsheetId, HOLIDAYS_RANGE_ALL);
-  await updateValues(config.spreadsheetId, `'Holidays'!A1:${HOLIDAYS_LAST_COLUMN}${nextRows.length}`, nextRows);
-  await logEdit(config, "refresh-holidays", "", "", { count: holidays.length });
-  clearInstitutionDataCache(config.spreadsheetId);
+  await clear(config.spreadsheetId, HOLIDAYS_RANGE_ALL);
+  await write(config.spreadsheetId, `'Holidays'!A1:${HOLIDAYS_LAST_COLUMN}${nextRows.length}`, nextRows);
+  await writeLog(config, "refresh-holidays", "", "", { schoolYear, count: holidays.length });
+  clearCache(config.spreadsheetId);
   return holidays;
 }
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { appendImportedEvents, clearEventsInRange, getMonthData, restoreInstitutionData, undoImportBatch } from "../src/lib/sheetsDb.js";
+import { appendImportedEvents, clearEventsInRange, getMonthData, replaceAutoHolidays, restoreInstitutionData, undoImportBatch } from "../src/lib/sheetsDb.js";
 
 function mockBatchGet(rangeData) {
   return async (_spreadsheetId, ranges) =>
@@ -340,4 +340,36 @@ test("restore rejects files that are not a backup produced by the app", async ()
     restoreInstitutionData({ spreadsheetId: "sheet_restore" }, { events: [{ title: "id 없음" }], holidays: [], categories: [] }, {}),
     /일정 항목이 손상되었습니다/,
   );
+});
+
+test("refreshing holidays keeps other school years' auto holidays and admin holidays", async () => {
+  const header = ["id", "date", "endDate", "name", "type", "source", "isHoliday", "enabled", "memo", "updatedAt"];
+  const existing = [
+    header,
+    ["auto_2026-10-03", "2026-10-03", "", "개천절", "공휴일", "auto", "TRUE", "TRUE", "", ""],
+    ["auto_2027-02-07", "2027-02-07", "", "설날", "명절", "auto", "TRUE", "TRUE", "", ""],
+    ["auto_2027-03-01", "2027-03-01", "", "삼일절(구)", "공휴일", "auto", "TRUE", "TRUE", "", ""],
+    ["adm_1", "2027-05-10", "", "재량휴업일", "재량휴업", "admin", "TRUE", "TRUE", "", ""],
+  ];
+  let written = null;
+  const fresh = [{ id: "auto_2027-03-01", date: "2027-03-01", name: "삼일절", type: "공휴일", source: "auto", isHoliday: "TRUE", enabled: "TRUE" }];
+
+  await replaceAutoHolidays({ spreadsheetId: "sheet_1" }, fresh, 2027, {
+    getValues: async () => existing,
+    clearValues: async () => {},
+    updateValues: async (_id, _range, rows) => {
+      written = rows;
+    },
+    logEdit: async () => {},
+    clearInstitutionDataCache: () => {},
+  });
+
+  const dates = written.slice(1).map((row) => `${row[1]} ${row[3]}`);
+  // 2026학년도(2026-03 ~ 2027-02) 자동 공휴일은 그대로 남는다.
+  assert.ok(dates.includes("2026-10-03 개천절"));
+  assert.ok(dates.includes("2027-02-07 설날"));
+  // 관리자 입력 휴일은 유지된다.
+  assert.ok(dates.includes("2027-05-10 재량휴업일"));
+  // 2027학년도 자동 공휴일은 새 값으로 교체된다(중복 없음).
+  assert.deepEqual(dates.filter((d) => d.startsWith("2027-03-01")), ["2027-03-01 삼일절"]);
 });
