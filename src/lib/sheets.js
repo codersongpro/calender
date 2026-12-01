@@ -147,7 +147,7 @@ export async function batchUpdateSpreadsheet(spreadsheetId, requests) {
 
 async function sheetsRequest(url, options = {}) {
   const token = await getAccessToken();
-  const response = await fetch(url, {
+  const response = await fetchWithRetry(url, {
     ...options,
     headers: {
       Authorization: `Bearer ${token}`,
@@ -163,6 +163,40 @@ async function sheetsRequest(url, options = {}) {
   return response.json();
 }
 
+// All schools share one service account, so busy mornings can hit the Sheets
+// per-minute quota (HTTP 429). Wait and retry instead of failing at once.
+// - 429: Google rejected the request without running it -> always safe to retry.
+// - 5xx: the request may have run, so retry only idempotent GET/PUT
+//   (retrying an append could add the same event twice).
+const RETRY_DELAYS_MS = [1000, 2000, 4000];
+const MAX_RETRY_WAIT_MS = 10_000;
+
+export async function fetchWithRetry(url, init = {}, { fetchImpl = fetch, sleep = defaultSleep, delays = RETRY_DELAYS_MS, random = Math.random } = {}) {
+  const method = String(init.method ?? "GET").toUpperCase();
+  for (let attempt = 0; ; attempt += 1) {
+    const response = await fetchImpl(url, init);
+    if (attempt >= delays.length || !isRetryable(response.status, method)) return response;
+    await response.body?.cancel?.().catch(() => {});
+    await sleep(retryDelayMs(response, delays[attempt], random));
+  }
+}
+
+function isRetryable(status, method) {
+  if (status === 429) return true;
+  return [500, 502, 503, 504].includes(status) && (method === "GET" || method === "PUT");
+}
+
+function retryDelayMs(response, baseMs, random) {
+  const retryAfter = Number(response.headers?.get?.("retry-after"));
+  if (Number.isFinite(retryAfter) && retryAfter > 0) return Math.min(retryAfter * 1000, MAX_RETRY_WAIT_MS);
+  // Jitter spreads out schools that were throttled at the same moment.
+  return Math.min(baseMs + Math.floor(random() * 500), MAX_RETRY_WAIT_MS);
+}
+
+function defaultSleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 export function formatGoogleSheetsApiError(status, body) {
   const parsed = parseGoogleApiError(body);
   const reason = parsed?.details?.find((detail) => detail?.["@type"] === "type.googleapis.com/google.rpc.ErrorInfo")?.reason;
@@ -175,6 +209,10 @@ export function formatGoogleSheetsApiError(status, body) {
       `Google Sheets API가${project ? ` Google Cloud 프로젝트 ${project}에서` : ""} 비활성화되어 있습니다.`,
       `아래 주소에서 Google Sheets API를 사용 설정한 뒤 몇 분 기다렸다가 다시 점검해 주세요: ${activationUrl}`,
     ].join(" ");
+  }
+
+  if (status === 429) {
+    return "지금 사용하는 학교가 많아 Google Sheets 요청 한도를 넘었습니다. 1분쯤 뒤에 다시 시도해 주세요.";
   }
 
   return `Google Sheets API 오류: ${status} ${parsed?.message || String(body ?? "")}`;

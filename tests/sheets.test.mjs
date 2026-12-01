@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import test from "node:test";
 
-import { batchGetValues, ensureDatabaseSheets, formatGoogleSheetsApiError, normalizePrivateKey } from "../src/lib/sheets.js";
+import { batchGetValues, ensureDatabaseSheets, fetchWithRetry, formatGoogleSheetsApiError, normalizePrivateKey } from "../src/lib/sheets.js";
 
 const PEM_KEY = "-----BEGIN PRIVATE KEY-----\\nabc\\n-----END PRIVATE KEY-----\\n";
 
@@ -159,4 +159,55 @@ test("batchGetValues reads multiple ranges in a single request and preserves ran
   assert.match(batchGetUrl, /ranges=.*Holidays.*A%3AK/);
   assert.match(batchGetUrl, /ranges=.*Categories.*A%3AD/);
   assert.equal(requestedUrls.filter((url) => url.includes(":batchGet")).length, 1);
+});
+
+function fakeResponse(status, headers = {}) {
+  return { status, ok: status >= 200 && status < 300, headers: new Headers(headers), body: null };
+}
+
+function scriptedFetch(statuses) {
+  const calls = [];
+  return {
+    calls,
+    fetchImpl: async (url, init) => {
+      calls.push(init?.method ?? "GET");
+      return fakeResponse(...[].concat(statuses[calls.length - 1]));
+    },
+  };
+}
+
+test("Sheets requests retry 429 quota errors with backoff and then succeed", async () => {
+  const waits = [];
+  const { calls, fetchImpl } = scriptedFetch([429, 429, 200]);
+  const response = await fetchWithRetry("u", { method: "POST" }, { fetchImpl, sleep: async (ms) => waits.push(ms), random: () => 0 });
+  assert.equal(response.status, 200);
+  assert.equal(calls.length, 3);
+  assert.deepEqual(waits, [1000, 2000]);
+});
+
+test("Sheets retries honor Retry-After and give up after the last attempt", async () => {
+  const waits = [];
+  const { calls, fetchImpl } = scriptedFetch([[429, { "retry-after": "3" }], 429, 429, 429]);
+  const response = await fetchWithRetry("u", {}, { fetchImpl, sleep: async (ms) => waits.push(ms), random: () => 0 });
+  assert.equal(response.status, 429);
+  assert.equal(calls.length, 4);
+  assert.deepEqual(waits, [3000, 2000, 4000]);
+});
+
+test("Sheets 5xx errors are retried only for idempotent GET/PUT, never for appends", async () => {
+  const get = scriptedFetch([503, 200]);
+  assert.equal((await fetchWithRetry("u", { method: "GET" }, { fetchImpl: get.fetchImpl, sleep: async () => {} })).status, 200);
+  assert.equal(get.calls.length, 2);
+
+  const append = scriptedFetch([503, 200]);
+  assert.equal((await fetchWithRetry("u", { method: "POST" }, { fetchImpl: append.fetchImpl, sleep: async () => {} })).status, 503);
+  assert.equal(append.calls.length, 1);
+
+  const notFound = scriptedFetch([404, 200]);
+  assert.equal((await fetchWithRetry("u", {}, { fetchImpl: notFound.fetchImpl, sleep: async () => {} })).status, 404);
+  assert.equal(notFound.calls.length, 1);
+});
+
+test("a 429 that survives every retry shows a friendly Korean message", () => {
+  assert.match(formatGoogleSheetsApiError(429, "{}"), /요청 한도/);
 });
