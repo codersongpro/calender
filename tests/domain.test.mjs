@@ -610,3 +610,20 @@ test("getPrintWeightForDays sums getDayPrintWeight across a month", () => {
   assert.equal(getPrintWeightForDays(days), 0.5 + 1);
 });
 
+
+test("CSV export neutralizes cells that Excel would run as formulas", () => {
+  const csv = buildMonthCsv({
+    config: { orgName: "학교" },
+    year: 2026,
+    month: 7,
+    days: [
+      {
+        date: "2026-07-01",
+        weekday: "수",
+        events: [{ category: "행사", time: "", title: '=HYPERLINK("http://x","클릭")', place: "+1", owner: "@담당" }],
+      },
+    ],
+  });
+  const line = csv.split("\r\n").at(-1);
+  assert.equal(line, `2026-07-01,수,행사,,"'=HYPERLINK(""http://x"",""클릭"")",'+1,'@담당`);
+});

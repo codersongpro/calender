@@ -514,7 +514,10 @@ function splitLines(value, keepBlankLeading = false) {
 }
 
 function csvCell(value) {
-  const text = String(value ?? "");
+  let text = String(value ?? "");
+  // Excel runs cells starting with = + - @ (or tab/CR) as formulas. Event titles
+  // are publicly editable, so prefix them with ' to keep them plain text.
+  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
   return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 

@@ -40,6 +40,14 @@ const EVENTS_RANGE_ALL = `'Events'!A:${EVENTS_LAST_COLUMN}`;
 const HOLIDAYS_LAST_COLUMN = columnLetter(HOLIDAY_HEADERS.length);
 const HOLIDAYS_RANGE_ALL = `'Holidays'!A:${HOLIDAYS_LAST_COLUMN}`;
 
+// Rewrites a whole sheet safely: the new rows are written first, then only the
+// leftover rows below them are cleared. The old order (clear all -> write) left
+// an empty sheet whenever the write failed halfway (network/quota error).
+async function rewriteSheetRows(spreadsheetId, sheetName, lastColumn, rows, { write = updateValues, clear = clearValues } = {}) {
+  await write(spreadsheetId, `'${sheetName}'!A1:${lastColumn}${rows.length}`, rows);
+  await clear(spreadsheetId, `'${sheetName}'!A${rows.length + 1}:${lastColumn}`);
+}
+
 export async function ensureInstitutionDatabase(config) {
   return ensureDatabaseSheets(config.spreadsheetId);
 }
@@ -52,8 +60,7 @@ export async function syncSettingsSheet(config) {
     ["spreadsheetId", config.spreadsheetId, new Date().toISOString()],
     ["serviceAccountConfigured", config.spreadsheetId ? "TRUE" : "FALSE", new Date().toISOString()],
   ];
-  await clearValues(config.spreadsheetId, "'Settings'!A:C");
-  await updateValues(config.spreadsheetId, "'Settings'!A1:C4", rows);
+  await rewriteSheetRows(config.spreadsheetId, "Settings", "C", rows);
 }
 
 export async function listEvents(config) {
@@ -153,8 +160,7 @@ export async function clearEventsInRange(config, input, deps = {}) {
   const removedCount = events.length - remaining.length;
   const nextRows = [EVENT_HEADERS, ...remaining.map((event) => objectToRow(event, EVENT_HEADERS))];
 
-  await clearRows(config.spreadsheetId, EVENTS_RANGE_ALL);
-  await writeRows(config.spreadsheetId, `'Events'!A1:${EVENTS_LAST_COLUMN}${nextRows.length}`, nextRows);
+  await rewriteSheetRows(config.spreadsheetId, "Events", EVENTS_LAST_COLUMN, nextRows, { write: writeRows, clear: clearRows });
   await writeLog(config, input.scope === "year" ? "clear-year" : "clear-month", "", "", { ...bounds, count: removedCount });
   clearCache(config.spreadsheetId);
   return { count: removedCount, ...bounds };
@@ -212,8 +218,7 @@ export async function replaceAutoHolidays(config, holidays, schoolYear, deps = {
     ...keptRows.map((holiday) => objectToRow(holiday, HOLIDAY_HEADERS)),
     ...holidays.map((holiday) => objectToRow(holiday, HOLIDAY_HEADERS)),
   ];
-  await clear(config.spreadsheetId, HOLIDAYS_RANGE_ALL);
-  await write(config.spreadsheetId, `'Holidays'!A1:${HOLIDAYS_LAST_COLUMN}${nextRows.length}`, nextRows);
+  await rewriteSheetRows(config.spreadsheetId, "Holidays", HOLIDAYS_LAST_COLUMN, nextRows, { write, clear });
   await writeLog(config, "refresh-holidays", "", "", { schoolYear, count: holidays.length });
   clearCache(config.spreadsheetId);
   return holidays;
@@ -267,16 +272,13 @@ export async function restoreInstitutionData(config, backup, deps = {}) {
   await ensureDb(config);
 
   const eventRows = [EVENT_HEADERS, ...events.map((event) => objectToRow(serializeSheetValues(event), EVENT_HEADERS))];
-  await clearRows(config.spreadsheetId, EVENTS_RANGE_ALL);
-  await writeRows(config.spreadsheetId, `'Events'!A1:${EVENTS_LAST_COLUMN}${eventRows.length}`, eventRows);
+  await rewriteSheetRows(config.spreadsheetId, "Events", EVENTS_LAST_COLUMN, eventRows, { write: writeRows, clear: clearRows });
 
   const holidayRows = [HOLIDAY_HEADERS, ...holidays.map((holiday) => objectToRow(serializeSheetValues(holiday), HOLIDAY_HEADERS))];
-  await clearRows(config.spreadsheetId, HOLIDAYS_RANGE_ALL);
-  await writeRows(config.spreadsheetId, `'Holidays'!A1:${HOLIDAYS_LAST_COLUMN}${holidayRows.length}`, holidayRows);
+  await rewriteSheetRows(config.spreadsheetId, "Holidays", HOLIDAYS_LAST_COLUMN, holidayRows, { write: writeRows, clear: clearRows });
 
   const categoryRows = [CATEGORY_HEADERS, ...categories.map((category) => objectToRow(serializeSheetValues(category), CATEGORY_HEADERS))];
-  await clearRows(config.spreadsheetId, "'Categories'!A:D");
-  await writeRows(config.spreadsheetId, `'Categories'!A1:D${categoryRows.length}`, categoryRows);
+  await rewriteSheetRows(config.spreadsheetId, "Categories", "D", categoryRows, { write: writeRows, clear: clearRows });
 
   await writeLog(config, "restore", "", "", {
     events: events.length,
@@ -322,8 +324,7 @@ export async function undoImportBatch(config, batchId, deps = {}) {
   if (removedCount === 0) throw new Error("이미 취소되었거나 해당 가져오기 내역을 찾을 수 없습니다.");
 
   const nextRows = [EVENT_HEADERS, ...updated.map((event) => objectToRow(event, EVENT_HEADERS))];
-  await clearRows(config.spreadsheetId, EVENTS_RANGE_ALL);
-  await writeRows(config.spreadsheetId, `'Events'!A1:${EVENTS_LAST_COLUMN}${nextRows.length}`, nextRows);
+  await rewriteSheetRows(config.spreadsheetId, "Events", EVENTS_LAST_COLUMN, nextRows, { write: writeRows, clear: clearRows });
   await writeLog(config, "undo-import", "", "", { batchId, count: removedCount });
   clearCache(config.spreadsheetId);
   return { count: removedCount };

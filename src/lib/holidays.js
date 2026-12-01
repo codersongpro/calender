@@ -28,6 +28,14 @@ export async function refreshSchoolYearHolidays(config, schoolYear) {
     }))
     .filter((holiday) => holiday.isHoliday === "TRUE");
 
+  // A school year always has holidays (삼일절, 추석 ...). Zero means the API
+  // answered with nothing usable, so keep the existing holidays untouched.
+  if (holidays.length === 0) {
+    throw new Error(
+      `${schoolYear}학년도 공휴일을 하나도 받지 못해 기존 공휴일을 그대로 두었습니다. 서비스키 상태를 확인하거나 잠시 후 다시 시도해 주세요.`,
+    );
+  }
+
   return replaceAutoHolidays(config, holidays, Number(schoolYear));
 }
 
@@ -60,7 +68,21 @@ async function fetchHolidayMonth(serviceKey, year, month) {
     const message = await response.text();
     throw new Error(formatPublicDataApiError(response.status, message));
   }
-  return parseHolidayXml(await response.text());
+  return parseHolidayResponse(await response.text());
+}
+
+// The portal often answers errors (expired/unregistered key, traffic limit)
+// with HTTP 200 and an error body, so the result code must be checked too.
+export function parseHolidayResponse(xml) {
+  const text = String(xml ?? "");
+  const resultCode = tagValue(text, "resultCode");
+  const reasonCode = tagValue(text, "returnReasonCode");
+  const isError = (resultCode && !/^0+$/.test(resultCode)) || (reasonCode && !/^0+$/.test(reasonCode)) || (!resultCode && !/<item>/.test(text));
+  if (isError) {
+    const apiMessage = tagValue(text, "returnAuthMsg") || tagValue(text, "resultMsg") || tagValue(text, "errMsg") || "응답 형식을 알 수 없습니다";
+    throw new Error(`공휴일 API 응답 오류: ${apiMessage}${reasonCode || resultCode ? ` (코드 ${reasonCode || resultCode})` : ""}`);
+  }
+  return parseHolidayXml(text);
 }
 
 export function normalizePublicDataServiceKey(value) {

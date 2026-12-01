@@ -209,7 +209,9 @@ test("undo import batch soft-deletes only events from that batch", async () => {
   );
 
   assert.deepEqual(result, { count: 1 });
-  const [, [, , , rows]] = calls;
+  // New rows are written first, then only the leftover rows below are cleared.
+  const [[, , , rows], clearCall] = calls;
+  assert.deepEqual(clearCall, ["clear", "sheet_undo", "'Events'!A4:P"]);
   assert.equal(rows[1][0], "evt_imported");
   assert.notEqual(rows[1][11], "");
   assert.equal(rows[2][0], "evt_manual");
@@ -240,7 +242,6 @@ test("month clear removes only events in the selected month", async () => {
 
   assert.deepEqual(result, { count: 1, start: "2026-07-01", end: "2026-07-31" });
   assert.deepEqual(calls, [
-    ["clear", "sheet_clear", "'Events'!A:P"],
     [
       "update",
       "sheet_clear",
@@ -250,6 +251,7 @@ test("month clear removes only events in the selected month", async () => {
         ["evt_august", "2026-08-01", "", "행사", "09:00", "남길 행사", "강당", "교무부", "2", "", "", "", "", "", "", ""],
       ],
     ],
+    ["clear", "sheet_clear", "'Events'!A3:P"],
     ["log", "clear-month", "", "", { start: "2026-07-01", end: "2026-07-31", count: 1 }],
     ["cache", "sheet_clear"],
   ]);
@@ -326,7 +328,8 @@ test("restore replaces every data sheet with backup contents and re-serializes b
   assert.equal(categoryRow[3], "TRUE");
 
   const clears = calls.filter(([kind]) => kind === "clear").map(([, range]) => range);
-  assert.deepEqual(clears, ["'Events'!A:P", "'Holidays'!A:K", "'Categories'!A:D"]);
+  // Only rows below the freshly written data are cleared (write first, then trim).
+  assert.deepEqual(clears, ["'Events'!A3:P", "'Holidays'!A3:K", "'Categories'!A3:D"]);
   assert.ok(calls.some(([kind, action]) => kind === "log" && action === "restore"));
   assert.ok(calls.some(([kind]) => kind === "cache"));
 });
