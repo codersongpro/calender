@@ -81,9 +81,18 @@ APP_SECRET=긴-랜덤-문자열
 OPERATOR_SESSION_SECRET=운영자-세션-전용-긴-랜덤-문자열
 OPERATOR_PASSWORD_HASH=pbkdf2:...
 PUBLIC_DATA_SERVICE_KEY=공공데이터포털서비스키
+CRON_SECRET=자동-백업용-긴-랜덤-문자열
 ```
 
 `OPERATOR_SESSION_SECRET`이 없으면 `APP_SECRET`을 운영자 세션 서명에 사용합니다.
+
+### 자동 백업 (Vercel Cron)
+
+- `vercel.json`의 `crons` 설정으로 매일 03:00(한국 시간, UTC 18:00)쯤 `/api/cron/backup`이 실행되어 모든 사용 중인 학교의 일정·휴일·구분을 Neon DB(`tenant_backups` 테이블)에 저장합니다.
+- **`CRON_SECRET` 환경변수를 반드시 설정해야 동작합니다.** Vercel이 이 값을 `Authorization: Bearer` 헤더로 보내고, 값이 없거나 다르면 백업 요청을 거절합니다. 설정 후 재배포하세요.
+- 전날과 내용이 같으면 저장하지 않고, 학교마다 최근 30개까지만 보관합니다(gzip 압축).
+- 학교 운영자는 `/s/학교코드/admin`의 "서버 자동 백업"에서 목록 확인, 내려받기, 특정 시점으로 복원, "지금 서버에 백업"을 할 수 있습니다. 복원 직전 상태는 자동으로 한 번 더 저장됩니다.
+- Hobby 요금제의 Cron은 하루 1회이며 실행 시각이 정해진 시간대 안에서 조금 달라질 수 있습니다.
 
 ## 6. 운영
 

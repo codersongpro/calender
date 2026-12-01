@@ -27,6 +27,7 @@ export default function SchoolAdminApp({ slug }) {
   const [lastImport, setLastImport] = useState(null);
   const [history, setHistory] = useState(null);
   const [historyKind, setHistoryKind] = useState("");
+  const [backups, setBackups] = useState(null);
   const monthOptions = getMonthOptions(schoolYear);
 
   useEffect(() => {
@@ -42,6 +43,69 @@ export default function SchoolAdminApp({ slug }) {
       setData: (data) =>
         setHistory((current) => ({ ...data, entries: append && current ? [...current.entries, ...data.entries] : data.entries })),
     });
+  }
+
+  // 이력 한 건 되돌리기. 이후에 같은 일정이 다시 바뀌었으면(409) 한 번 더 확인한다.
+  async function revertEntry(entry) {
+    if (!window.confirm(`${entry.label} 기록을 되돌릴까요?\n${entry.target || ""}`)) return;
+    setError("");
+    setBusy(true);
+    try {
+      let result = await postJson(`${basePath}/history/revert`, { logId: entry.id, timestamp: entry.timestamp });
+      if (result.status === 409) {
+        if (!window.confirm(result.data.error)) return;
+        result = await postJson(`${basePath}/history/revert`, { logId: entry.id, timestamp: entry.timestamp, force: true });
+      }
+      if (!result.ok) {
+        setError(result.data.error || "되돌리지 못했습니다.");
+        return;
+      }
+      setStatus("되돌렸습니다. 월별 계획에 바로 반영됩니다.");
+      notifyPlannerChanged(slug);
+    } finally {
+      setBusy(false);
+    }
+    await loadHistory();
+  }
+
+  async function postJson(url, body) {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await response.json().catch(() => ({}));
+    return { ok: response.ok, status: response.status, data };
+  }
+
+  async function loadBackups() {
+    await request(`${basePath}/backups`, { quiet: true, setData: (data) => setBackups(data.backups) });
+  }
+
+  async function backupToServerNow() {
+    await request(`${basePath}/backups`, {
+      method: "POST",
+      label: "서버에 백업했습니다.",
+      setData: (data) => setBackups(data.backups),
+    });
+  }
+
+  async function downloadServerBackup(backup) {
+    const data = await request(`${basePath}/backups/${backup.id}`, { quiet: true });
+    if (!data) return;
+    downloadJson(data, `${safeFilename(data.orgName || config.orgName)}-서버백업-${backup.createdAt.slice(0, 10)}.json`);
+  }
+
+  async function restoreServerBackup(backup) {
+    const when = formatKoreanTime(backup.createdAt);
+    const message = `현재 자료를 ${when} 백업 내용으로 되돌립니다.\n${backupSummaryText(backup.summary)}\n(현재 자료는 '복원 직전' 백업으로 먼저 저장됩니다.)\n계속할까요?`;
+    if (!window.confirm(message)) return;
+    const data = await request(`${basePath}/backups/${backup.id}/restore`, {
+      method: "POST",
+      label: `${when} 백업으로 복원했습니다.`,
+      setData: (result) => setBackups(result.backups),
+    });
+    if (data) notifyPlannerChanged(slug);
   }
 
   function changeHistoryKind(kind) {
@@ -126,17 +190,8 @@ export default function SchoolAdminApp({ slug }) {
   async function backupData() {
     const data = await request(`${basePath}/backup`, { label: "자료를 백업했습니다." });
     if (!data) return;
-    const json = JSON.stringify(data, null, 2);
-    const blob = new Blob([json], { type: "application/json;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
     const timestamp = new Date().toISOString().slice(0, 10);
-    link.download = `${safeFilename(data.orgName || config.orgName)}-백업-${timestamp}.json`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
+    downloadJson(data, `${safeFilename(data.orgName || config.orgName)}-백업-${timestamp}.json`);
   }
 
   async function restoreData(event) {
@@ -515,6 +570,15 @@ export default function SchoolAdminApp({ slug }) {
         </section>
       </section>
 
+      <ServerBackupPanel
+        backups={backups}
+        busy={busy}
+        onLoad={loadBackups}
+        onBackupNow={backupToServerNow}
+        onDownload={downloadServerBackup}
+        onRestore={restoreServerBackup}
+      />
+
       <EditHistoryPanel
         history={history}
         kind={historyKind}
@@ -522,12 +586,81 @@ export default function SchoolAdminApp({ slug }) {
         onLoad={() => loadHistory()}
         onMore={() => loadHistory({ append: true })}
         onKindChange={changeHistoryKind}
+        onRevert={revertEntry}
       />
     </main>
   );
 }
 
-function EditHistoryPanel({ history, kind, busy, onLoad, onMore, onKindChange }) {
+function ServerBackupPanel({ backups, busy, onLoad, onBackupNow, onDownload, onRestore }) {
+  return (
+    <section className="setup-panel history-panel">
+      <header className="history-header">
+        <div>
+          <h2>서버 자동 백업</h2>
+          <p className="field-help">
+            매일 새벽 3시쯤 서버가 자동으로 백업합니다. 바뀐 내용이 없으면 건너뛰고, 최근 30개까지 보관합니다. 복원하기 전에는 현재 자료를 먼저
+            &apos;복원 직전&apos; 백업으로 저장합니다.
+          </p>
+        </div>
+        <div className="history-controls">
+          <button type="button" className="secondary-button" onClick={onBackupNow} disabled={busy}>
+            지금 서버에 백업
+          </button>
+          <button type="button" className="secondary-button" onClick={onLoad} disabled={busy}>
+            {backups ? "새로고침" : "백업 목록 보기"}
+          </button>
+        </div>
+      </header>
+
+      {backups ? (
+        backups.length ? (
+          <ol className="history-list">
+            {backups.map((backup) => (
+              <li key={backup.id} className={`history-item backup-${backup.kind}`}>
+                <div className="history-meta">
+                  <time dateTime={backup.createdAt}>{formatKoreanTime(backup.createdAt)}</time>
+                  <span className="history-badge">{backup.kindLabel}</span>
+                </div>
+                <div className="history-body history-row">
+                  <span>{backupSummaryText(backup.summary)}</span>
+                  <span className="history-actions">
+                    <button type="button" className="ghost-button" onClick={() => onDownload(backup)} disabled={busy}>
+                      내려받기
+                    </button>
+                    <button type="button" className="danger-button" onClick={() => onRestore(backup)} disabled={busy}>
+                      이 시점으로 복원
+                    </button>
+                  </span>
+                </div>
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <p className="field-help">아직 서버 백업이 없습니다. 첫 자동 백업은 오늘 밤에 만들어지며, 지금 바로 만들 수도 있습니다.</p>
+        )
+      ) : null}
+    </section>
+  );
+}
+
+function backupSummaryText(summary = {}) {
+  return `일정 ${summary.events ?? 0}건 · 휴일 ${summary.holidays ?? 0}건 · 구분 ${summary.categories ?? 0}건`;
+}
+
+function downloadJson(data, filename) {
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
+function EditHistoryPanel({ history, kind, busy, onLoad, onMore, onKindChange, onRevert }) {
   return (
     <section className="setup-panel history-panel">
       <header className="history-header">
@@ -564,7 +697,7 @@ function EditHistoryPanel({ history, kind, busy, onLoad, onMore, onKindChange })
                         {entry.changes.map((change) => (
                           <li key={change.field}>
                             <span className="history-field">{change.label}</span>
-                            {entry.action === "update" ? (
+                            {entry.action === "update" || entry.action === "revert" ? (
                               <>
                                 <del>{change.before || "(비어 있음)"}</del>
                                 <span aria-hidden="true">→</span>
@@ -578,6 +711,13 @@ function EditHistoryPanel({ history, kind, busy, onLoad, onMore, onKindChange })
                       </ul>
                     ) : null}
                   </div>
+                  {entry.revertible ? (
+                    <div className="history-actions">
+                      <button type="button" className="ghost-button" onClick={() => onRevert(entry)} disabled={busy}>
+                        되돌리기
+                      </button>
+                    </div>
+                  ) : null}
                 </li>
               ))}
             </ol>

@@ -13,9 +13,10 @@ export const EDIT_ACTION_LABELS = {
   "import-legacy": "기존 탭 가져오기",
   "undo-import": "가져오기 취소",
   restore: "자료 복원",
+  revert: "되돌리기",
 };
 
-const EVENT_ACTIONS = new Set(["create", "update", "delete"]);
+const EVENT_ACTIONS = new Set(["create", "update", "delete", "revert"]);
 
 const FIELD_LABELS = {
   date: "날짜",
@@ -68,6 +69,7 @@ function toEntry(row, rowNumber) {
     action,
     label: EDIT_ACTION_LABELS[action] ?? action,
     eventId: eventId ?? "",
+    revertible: EVENT_ACTIONS.has(action) && Boolean(eventId),
     target: describeTarget(action, before, after),
     changes: describeChanges(action, before, after),
   };
@@ -92,10 +94,14 @@ function eventSummary(event) {
 }
 
 function describeChanges(action, before, after) {
-  if (action === "update" && before && after) {
-    return Object.keys(FIELD_LABELS)
+  if ((action === "update" || action === "revert") && before && after) {
+    const changes = Object.keys(FIELD_LABELS)
       .filter((field) => normalize(before[field]) !== normalize(after[field]))
       .map((field) => change(field, before[field], after[field]));
+    if (Boolean(before.deletedAt) !== Boolean(after.deletedAt)) {
+      changes.unshift({ field: "status", label: "상태", before: before.deletedAt ? "삭제됨" : "표시", after: after.deletedAt ? "삭제됨" : "표시" });
+    }
+    return changes;
   }
   if (action === "create" && after) {
     return ["date", "endDate", "category", "time", "title", "place", "owner"]

@@ -1018,7 +1018,9 @@ input[type="file"] {
 
 /* 학교 관리 > 변경 이력 */
 .history-panel {
-  margin: 0 clamp(16px, 4vw, 44px) 48px;
+  /* .setup-panel is capped at 920px; these full-width panels line up with the grid above. */
+  width: auto;
+  margin: 0 clamp(16px, 4vw, 44px) 32px;
 }
 
 .history-header {
@@ -1053,7 +1055,7 @@ input[type="file"] {
 
 .history-item {
   display: grid;
-  grid-template-columns: 190px minmax(0, 1fr);
+  grid-template-columns: 190px minmax(0, 1fr) auto;
   gap: 6px 16px;
   padding: 12px 4px;
   border-bottom: 1px solid var(--line);
@@ -1129,6 +1131,32 @@ input[type="file"] {
   background: #fff3cf;
   padding: 0 3px;
   border-radius: 3px;
+}
+
+.history-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-self: start;
+}
+
+.history-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.history-revert .history-badge,
+.backup-pre-restore .history-badge {
+  background: #fff3cf;
+  color: #92400e;
+}
+
+.backup-manual .history-badge {
+  background: #ede9fe;
+  color: #5b21b6;
 }
 
 .history-footer {

@@ -502,6 +502,77 @@ function getClearBounds(input) {
   return getMonthBounds(option.year, option.month);
 }
 
+// One uncached batch read of every data sheet, in the same shape as the
+// 자료 백업 download, so manual and automatic backups are interchangeable.
+export async function exportInstitutionData(config, options = {}) {
+  const data = await getInstitutionData(config, { ...options, cacheTtlMs: 0 });
+  return { orgName: config.orgName, exportedAt: new Date().toISOString(), ...data };
+}
+
+// Undo one event change from the history. Only single-event actions can be
+// reverted; bulk actions (복원, 비우기, 공휴일 갱신) go through 자료 복원.
+const REVERTIBLE_ACTIONS = new Set(["create", "update", "delete", "revert"]);
+const REVERT_FIELDS = ["date", "endDate", "category", "time", "title", "place", "owner", "sortOrder", "reviewNeeded", "memo", "includeWeekend", "deletedAt"];
+
+export async function revertEditLogEntry(config, { logId, timestamp, force = false } = {}, deps = {}) {
+  const readValues = deps.getValues ?? getValues;
+  const writeRows = deps.updateValues ?? updateValues;
+  const writeLog = deps.logEdit ?? logEdit;
+  const clearCache = deps.clearInstitutionDataCache ?? clearInstitutionDataCache;
+  const nowIso = (deps.now ?? (() => new Date().toISOString()))();
+
+  const logRow = Number(String(logId ?? "").replace(/^log_/, ""));
+  if (!Number.isInteger(logRow) || logRow < 2) throw badRequest("되돌릴 이력을 찾을 수 없습니다.");
+  const [entry] = await readValues(config.spreadsheetId, `'EditLog'!A${logRow}:E${logRow}`);
+  if (!entry || (timestamp && entry[0] !== timestamp)) throw badRequest("되돌릴 이력을 찾을 수 없습니다. 이력을 새로고침해 주세요.");
+
+  const [, action, eventId] = entry;
+  if (!REVERTIBLE_ACTIONS.has(action) || !eventId) {
+    throw badRequest("이 작업은 하나씩 되돌릴 수 없습니다. 자동 백업이나 자료 복원을 이용해 주세요.");
+  }
+  const before = parseLogJson(entry[3]);
+  const after = parseLogJson(entry[4]);
+
+  const rows = await readValues(config.spreadsheetId, EVENTS_RANGE_ALL);
+  const { object: current, rowNumber } = findRowById(rows, EVENT_HEADERS, eventId, LEGACY_EVENT_HEADERS, isLegacyEventRow);
+
+  // If the event changed again after this entry, undoing it would silently
+  // throw away the later edit - ask first.
+  if (!force && after?.updatedAt && current.updatedAt && current.updatedAt !== after.updatedAt) {
+    const error = new Error("이 기록 이후에 같은 일정이 다시 바뀌었습니다. 그래도 이 기록 이전 상태로 되돌릴까요?");
+    error.status = 409;
+    throw error;
+  }
+
+  let reverted;
+  if (action === "create") {
+    if (current.deletedAt) throw badRequest("이미 삭제된 일정입니다.");
+    reverted = { ...current, deletedAt: nowIso, updatedAt: nowIso };
+  } else {
+    if (!before) throw badRequest("이 기록에는 되돌릴 이전 값이 없습니다.");
+    reverted = {
+      ...current,
+      ...Object.fromEntries(REVERT_FIELDS.map((field) => [field, before[field] ?? ""])),
+      updatedAt: nowIso,
+    };
+  }
+
+  await writeRows(config.spreadsheetId, `'Events'!A${rowNumber}:${EVENTS_LAST_COLUMN}${rowNumber}`, [objectToRow(reverted, EVENT_HEADERS)]);
+  await writeLog(config, "revert", eventId, current, reverted);
+  clearCache(config.spreadsheetId);
+  return { event: reverted, revertedAction: action };
+}
+
+function parseLogJson(value) {
+  if (!value) return null;
+  try {
+    const parsed = JSON.parse(value);
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 // Reads the EditLog sheet straight from Sheets (no cache) for the admin history view.
 export async function listEditHistory(config, options = {}, deps = {}) {
   const readValues = deps.getValues ?? getValues;
